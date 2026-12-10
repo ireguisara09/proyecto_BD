@@ -1,452 +1,290 @@
-
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
-const conexion = require("./db");
-const Resena = require("./mongo");
-const { subirImgenCloudinary } = require("./cloudinary");
+const conexion = require("./db"); // Conexión MySQL creada en db.js
+const Resena = require("./mongo"); // Modelo MongoDB creado en mongo.js
+const { subirImagenCloudinary } = require("./cloudinary"); // Servicio de imágenes Cloudinary
 
 const app = express();
 
-// Middlewares
-app.use(cors());
-
-// Limite de 10 MB para el envio de imagenes en Base64 hacia Cloudinary
+// Middlewares globales
+app.use(cors()); // Permitir peticiones desde el frontend
+// Ampliamos el límite a 10MB para permitir el envío de imágenes en Base64 hacia Cloudinary
 app.use(express.json({ limit: "10mb" }));
 
-// Verificar que la tabla producto tenga la columna imagen_url
-function verificarColumnaImagen() {
-    return new Promise((resolve, reject) => {
-
-        conexion.query(
-            "SHOW COLUMNS FROM producto LIKE 'imagen_url'",
-            (err, resultados) => {
-
-                if (err) {
-                    console.error("Error al verificar la columna imagen_url:", err);
-                    return reject(err);
-                }
-
-                // Si la columna no existe, la creamos
-                if (resultados.length === 0) {
-
-                    conexion.query(
-                        "ALTER TABLE producto ADD COLUMN imagen_url VARCHAR(500) DEFAULT NULL",
-                        (errAlter) => {
-
-                            if (errAlter) {
-                                console.error("Error al crear la columna imagen_url:", errAlter);
-                                return reject(errAlter);
-                            }
-
-                            console.log("Columna imagen_url agregada correctamente a producto");
-                            resolve();
-                        }
-                    );
-
-                } else {
-                    console.log("La columna imagen_url ya existe en producto");
-                    resolve();
-                }
-            }
-        );
+// Verificar al iniciar que la tabla 'productos' en MySQL tenga la columna 'imagen_url'
+conexion.query("SHOW COLUMNS FROM productos LIKE 'imagen_url'", (err, resultados) => {
+  if (!err && Array.isArray(resultados) && resultados.length === 0) {
+    conexion.query("ALTER TABLE productos ADD COLUMN imagen_url VARCHAR(500) DEFAULT NULL", (errAlter) => {
+      if (!errAlter) {
+        console.log("Columna 'imagen_url' verificada/agregada en la tabla 'productos' (MySQL).");
+      }
     });
-}
-
-// GET: Obtener todos los productos
-app.get("/producto", (req, res) => {
-    const sql = "SELECT * FROM producto";
-
-    conexion.query(sql, (error, resultados) => {
-        if (error) {
-            console.error("Error al consultar productos:", error);
-            return res.status(500).json({
-                mensaje: "Error al consultar los productos"
-            });
-        }
-
-        res.json(resultados);
-    });
+  }
 });
 
-// POST: Registrar un producto
-app.post("/producto", async (req, res) => {
-    try {
-        const { nombre, precio, stock, imagenBase64, imagen_url } = req.body;
-        let urlImgenFinal = imagen_url || null;
+// Ruta de prueba
+app.get("/", (req, res) => {
+  res.send("Servidor funcionando correctamente");
+});
 
-        // Si se selecciona una imagen, la subimos a Cloudinary
-        if (imagenBase64) {
-            urlImgenFinal = await subirImgenCloudinary(imagenBase64);
-        }
+// ==========================================
+// RUTAS DE PRODUCTOS (MYSQL + CLOUDINARY)
+// ==========================================
 
-        if (!nombre || precio === undefined || stock === undefined) {
-            return res.status(400).json({
-                mensaje: "Debes completar todos los campos"
-            });
-        }
-
-        const sql = `
-            INSERT INTO producto (nombre, precio, stock, imagen_url)
-            VALUES (?, ?, ?, ?)
-        `;
-
-        const valores = [nombre, precio, stock, urlImgenFinal];
-
-        conexion.query(sql, valores, (error, resultado) => {
-            if (error) {
-                console.error("Error al registrar producto:", error);
-                return res.status(500).json({
-                    mensaje: "Error al registrar el producto"
-                });
-            }
-
-            res.status(201).json({
-                mensaje: "Producto registrado correctamente",
-                id_producto: resultado.insertId
-            });
-        });
-
-    } catch (error) {
-        console.error("Error al subir imagen o crear producto:", error.message);
-
-        res.status(500).json({
-            mensaje: error.message || "Error al subir la imagen a Cloudinary"
-        });
+// 1. Obtener todos los productos (READ)
+app.get("/productos", (req, res) => {
+  const sql = "SELECT * FROM productos";
+  conexion.query(sql, (error, resultados) => {
+    if (error) {
+      console.error("Error al consultar:", error);
+      return res.status(500).json({ mensaje: "Error al consultar los productos" });
     }
+    res.json(resultados);
+  });
 });
 
-// PUT: Actualizar un producto por su ID
-app.put("/producto/:id", async (req, res) => {
-    try {
-        const id = req.params.id;
-        const { nombre, precio, stock, imagenBase64, imagen_url } = req.body;
-        let urlImgenFinal = imagen_url || null;
+// 2. Crear un nuevo producto con imagen opcional en Cloudinary (CREATE)
+app.post("/productos", async (req, res) => {
+  try {
+    const { nombre, precio, stock, imagenBase64, imagen_url } = req.body;
+    let urlImagenFinal = imagen_url || null;
 
-        // Si se selecciona una nueva imagen, se sube a Cloudinary
-        if (imagenBase64) {
-            urlImgenFinal = await subirImgenCloudinary(imagenBase64);
-        }
-
-        if (!nombre || precio === undefined || stock === undefined) {
-            return res.status(400).json({
-                mensaje: "Debes completar todos los campos"
-            });
-        }
-
-        const sql = `
-            UPDATE producto
-            SET nombre = ?, precio = ?, stock = ?,
-                imagen_url = COALESCE(?, imagen_url)
-            WHERE id_producto = ?
-        `;
-
-        const valores = [nombre, precio, stock, urlImgenFinal, id];
-
-        conexion.query(sql, valores, (error, resultado) => {
-            if (error) {
-                console.error("Error al actualizar:", error);
-                return res.status(500).json({
-                    mensaje: "Error al actualizar el producto"
-                });
-            }
-
-            if (resultado.affectedRows === 0) {
-                return res.status(404).json({
-                    mensaje: "No se encontró el producto con ese ID"
-                });
-            }
-
-            res.json({
-                mensaje: "Producto actualizado correctamente",
-                imagen_url: urlImgenFinal
-            });
-        });
-
-    } catch (error) {
-        console.error("Error al actualizar producto o imagen:", error.message);
-
-        res.status(500).json({
-            mensaje: error.message || "Error al actualizar la imagen en Cloudinary"
-        });
-    }
-});
-
-// DELETE: Eliminar un producto por su ID
-app.delete("/producto/:id", (req, res) => {
-    const id = req.params.id;
-
-    const sql = "DELETE FROM producto WHERE id_producto = ?";
-
-    conexion.query(sql, [id], (error, resultado) => {
-        if (error) {
-            console.error("Error al eliminar:", error);
-            return res.status(500).json({
-                mensaje: "Error al eliminar el producto"
-            });
-        }
-
-        if (resultado.affectedRows === 0) {
-            return res.status(404).json({
-                mensaje: "No se encontró el producto con ese ID"
-            });
-        }
-
-        res.json({
-            mensaje: "Producto eliminado correctamente"
-        });
-    });
-});
-
-// ====== Rutas Contacto ========
-
-// GET: Obtener todos los mensajes
-app.get("/mensajes_contacto", (req, res) => {
-    const sql = "SELECT * FROM mensajes_contacto";
-
-    conexion.query(sql, (error, resultados) => {
-        if (error) {
-            console.error("Error al consultar mensajes:", error);
-            return res.status(500).json({
-                mensaje: "Error al consultar los mensajes"
-            });
-        }
-
-        res.json(resultados);
-    });
-});
-
-// POST: Registrar un mensaje
-app.post("/mensajes_contacto", (req, res) => {
-    const { nombre, email, asunto, mensaje } = req.body;
-
-    if (![nombre, email, asunto, mensaje].every(
-        (valor) => typeof valor === "string" && valor.trim()
-    )) {
-        return res.status(400).json({
-            mensaje: "Debes completar todos los campos"
-        });
+    // Si el usuario seleccionó un archivo de imagen, lo subimos primero a Cloudinary
+    if (imagenBase64) {
+      urlImagenFinal = await subirImagenCloudinary(imagenBase64);
     }
 
-    const sql = `
-        INSERT INTO mensajes_contacto (nombre, email, asunto, mensaje)
-        VALUES (?, ?, ?, ?)
-    `;
-
-    const valores = [
-        nombre.trim(),
-        email.trim(),
-        asunto.trim(),
-        mensaje.trim()
-    ];
+    const sql = "INSERT INTO productos (nombre, precio, stock, imagen_url) VALUES (?, ?, ?, ?)";
+    const valores = [nombre, precio, stock, urlImagenFinal];
 
     conexion.query(sql, valores, (error, resultado) => {
-        if (error) {
-            console.error("Error al registrar el mensaje:", error);
-            return res.status(500).json({
-                mensaje: "Error al registrar el mensaje"
-            });
-        }
+      if (error) {
+        console.error("Error al insertar:", error);
+        return res.status(500).json({ mensaje: "Error al crear el producto en MySQL" });
+      }
 
-        res.status(201).json({
-            mensaje: "Mensaje registrado correctamente",
-            id_mensaje: resultado.insertId
-        });
+      res.status(201).json({
+        mensaje: "Producto creado correctamente",
+        id: resultado.insertId,
+        imagen_url: urlImagenFinal,
+      });
     });
+  } catch (error) {
+    console.error("Error al subir imagen o crear producto:", error.message);
+    res.status(500).json({
+      mensaje: error.message || "Error al subir la imagen a Cloudinary",
+    });
+  }
 });
 
-// PUT: Actualizar un mensaje por su ID
-app.put("/mensajes_contacto/:id", (req, res) => {
-    const { nombre, email, asunto, mensaje } = req.body;
+// 3. Actualizar un producto existente y cambiar su imagen si el usuario elige otra (UPDATE)
+app.put("/productos/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const { nombre, precio, stock, imagenBase64, imagen_url } = req.body;
+    let urlImagenFinal = imagen_url || null;
 
-    if (![nombre, email, asunto, mensaje].every(
-        (valor) => typeof valor === "string" && valor.trim()
-    )) {
-        return res.status(400).json({
-            mensaje: "Debes completar todos los campos"
-        });
+    // Si el usuario escogió una nueva imagen al editar, la subimos a Cloudinary y reemplazamos el enlace
+    if (imagenBase64) {
+      urlImagenFinal = await subirImagenCloudinary(imagenBase64);
     }
 
-    const sql = `
-        UPDATE mensajes_contacto
-        SET nombre = ?, email = ?, asunto = ?, mensaje = ?
-        WHERE id_mensaje = ?
-    `;
-
-    const valores = [
-        nombre.trim(),
-        email.trim(),
-        asunto.trim(),
-        mensaje.trim(),
-        req.params.id
-    ];
+    const sql =
+      "UPDATE productos SET nombre = ?, precio = ?, stock = ?, imagen_url = COALESCE(?, imagen_url) WHERE id = ?";
+    const valores = [nombre, precio, stock, urlImagenFinal, id];
 
     conexion.query(sql, valores, (error, resultado) => {
-        if (error) {
-            console.error("Error al actualizar el mensaje:", error);
-            return res.status(500).json({
-                mensaje: "Error al actualizar el mensaje"
-            });
-        }
-
-        if (resultado.affectedRows === 0) {
-            return res.status(404).json({
-                mensaje: "No se encontró el mensaje con ese ID"
-            });
-        }
-
-        res.json({
-            mensaje: "Mensaje actualizado correctamente"
-        });
+      if (error) {
+        console.error("Error al actualizar:", error);
+        return res.status(500).json({ mensaje: "Error al actualizar el producto" });
+      }
+      res.json({
+        mensaje: "Producto actualizado correctamente",
+        imagen_url: urlImagenFinal,
+      });
     });
+  } catch (error) {
+    console.error("Error al actualizar producto o imagen:", error.message);
+    res.status(500).json({
+      mensaje: error.message || "Error al actualizar la imagen en Cloudinary",
+    });
+  }
 });
 
-// DELETE: Eliminar un mensaje por su ID
-app.delete("/mensajes_contacto/:id", (req, res) => {
-    const id = req.params.id;
+// 4. Eliminar un producto (DELETE)
+app.delete("/productos/:id", (req, res) => {
+  const id = req.params.id;
+  const sql = "DELETE FROM productos WHERE id = ?";
 
-    const sql = "DELETE FROM mensajes_contacto WHERE id_mensaje = ?";
-
-    conexion.query(sql, [id], (error, resultado) => {
-        if (error) {
-            console.error("Error al eliminar:", error);
-            return res.status(500).json({
-                mensaje: "Error al eliminar el mensaje"
-            });
-        }
-
-        if (resultado.affectedRows === 0) {
-            return res.status(404).json({
-                mensaje: "No se encontró el mensaje con ese ID"
-            });
-        }
-
-        res.json({
-            mensaje: "Mensaje eliminado correctamente"
-        });
-    });
+  conexion.query(sql, [id], (error, resultado) => {
+    if (error) {
+      console.error("Error al eliminar:", error);
+      return res.status(500).json({ mensaje: "Error al eliminar el producto" });
+    }
+    res.json({ mensaje: "Producto eliminado correctamente" });
+  });
 });
 
-//-----------------------------------------------------
-//Rutas de RESEÑAS DE PRODUCTOS (MONGODB - NOSQL)
-//-----------------------------------------------------
+// ==========================================
+// RUTAS DE CONTACTO (MYSQL)
+// ==========================================
 
+// 5. Registrar un nuevo mensaje de contacto (POST)
+app.post("/contacto", (req, res) => {
+  const { nombre, email, asunto, mensaje } = req.body;
 
-//8.  Obtener todas las reseñas (READ)
+  if (!nombre || !email || !asunto || !mensaje) {
+    return res.status(400).json({ mensaje: "Todos los campos son obligatorios" });
+  }
 
+  const sql = "INSERT INTO mensajes_contacto (nombre, email, asunto, mensaje) VALUES (?, ?, ?, ?)";
+  const valores = [nombre, email, asunto, mensaje];
+
+  conexion.query(sql, valores, (error, resultado) => {
+    if (error) {
+      console.error("Error al guardar mensaje de contacto:", error);
+      return res.status(500).json({ mensaje: "Error al registrar el mensaje de contacto" });
+    }
+
+    res.status(201).json({
+      mensaje: "Mensaje de contacto enviado con éxito",
+      id: resultado.insertId,
+    });
+  });
+});
+
+// 6. Consultar todos los mensajes de contacto (GET)
+app.get("/contacto", (req, res) => {
+  const sql = "SELECT * FROM mensajes_contacto ORDER BY fecha_registro DESC";
+
+  conexion.query(sql, (error, resultados) => {
+    if (error) {
+      console.error("Error al consultar mensajes de contacto:", error);
+      return res.status(500).json({ mensaje: "Error al consultar los mensajes de contacto" });
+    }
+    res.json(resultados);
+  });
+});
+
+// 7. Eliminar un mensaje de contacto (DELETE)
+app.delete("/contacto/:id", (req, res) => {
+  const id = req.params.id;
+  const sql = "DELETE FROM mensajes_contacto WHERE id = ?";
+
+  conexion.query(sql, [id], (error, resultado) => {
+    if (error) {
+      console.error("Error al eliminar mensaje de contacto:", error);
+      return res.status(500).json({ mensaje: "Error al eliminar el mensaje de contacto" });
+    }
+    res.json({ mensaje: "Mensaje eliminado correctamente" });
+  });
+});
+
+// ==========================================
+// RUTAS DE RESEÑAS DE PRODUCTOS (MONGODB - NoSQL)
+// ==========================================
+
+// 8. Obtener todas las reseñas (READ)
 app.get("/resenas", async (req, res) => {
-    try {
-        const resenas = await Resena.find().sort({fecha: -1});
-        res.json(resenas);
-    } catch (error) {
-        console.error("Error al consultar las reseñas", error);
-        res.status(500).json({mensaje: "Error al consultar las reseñas"});
-    }
+  try {
+    const resenas = await Resena.find().sort({ fecha: -1 });
+    res.json(resenas);
+  } catch (error) {
+    console.error("Error al consultar reseñas:", error);
+    res.status(500).json({ mensaje: "Error al consultar las reseñas" });
+  }
 });
 
-//9 Crear una nueva reseña (CREATE)
-
-
+// 9. Crear una nueva reseña (CREATE)
 app.post("/resenas", async (req, res) => {
-    try {
-        const { producto, cliente, calificacion, comentario, etiquetas, detalles} = req.body;
+  try {
+    const { producto, cliente, calificacion, comentario, etiquetas, detalles } = req.body;
 
-        if (!producto || !cliente || !calificacion || !comentario) {
-            return res
-            .status(400)
-            .json({mensaje: "Producto, cliente, calificacion, y comentario son obligatorios"});
-        }
-        const nuevaResena = new Resena({
-            producto, 
-            cliente,
-            calificacion: Number(calificacion),
-            comentario,
-            etiquetas: {
-                pros: detalles?.pros || "",
-                contras: detalles?.contras || "",
-            },
-        });
-        const resenaGuardada = await nuevaResena.save();
-
-        res.status(201).json({
-            mensaje: "Reseñas resgistrada correctamente",
-            id: resenaGuardada_id,
-            documento: resenaGuardada,
-        });
-    } catch (error) {
-        console.error("Error al crear reseña", error);
-        res.status(500).json({mensaje: "Error al guardar la reseña"});
+    if (!producto || !cliente || !calificacion || !comentario) {
+      return res.status(400).json({ mensaje: "Producto, cliente, calificación y comentario son obligatorios" });
     }
+
+    const nuevaResena = new Resena({
+      producto,
+      cliente,
+      calificacion: Number(calificacion),
+      comentario,
+      etiquetas: Array.isArray(etiquetas) ? etiquetas : [],
+      detalles: {
+        pros: detalles?.pros || "",
+        contras: detalles?.contras || "",
+      },
+    });
+
+    const resenaGuardada = await nuevaResena.save();
+
+    res.status(201).json({
+      mensaje: "Reseña registrada correctamente",
+      id: resenaGuardada._id,
+      documento: resenaGuardada,
+    });
+  } catch (error) {
+    console.error("Error al crear reseña:", error);
+    res.status(500).json({ mensaje: "Error al guardar la reseña" });
+  }
 });
 
-// 10. Actualizar una reseña existente  por su _id (UPDATE)
-
+// 10. Actualizar una reseña existente por su _id (UPDATE)
 app.put("/resenas/:id", async (req, res) => {
-    try {
-        const id = req.params.id;
-        const {producto, cliente, calificacion, comentario, etiquetas, detalles} = req.body;
+  try {
+    const id = req.params.id;
+    const { producto, cliente, calificacion, comentario, etiquetas, detalles } = req.body;
 
-        const resenaActualizada = await Resena.findByIdAndUpdate(
-            id,
-            {
-                producto, 
-                cliente,
-                calificacion: Number(calificacion),
-                comentario,
-                etiquetas: Array.isArray(etiquetas) ? etiquetas: [],
-                detalles: {
-                    pros: detalles?.pros || "",
-                    contras: detalles?.contras || "",
-                },
-            },
-            {new: true, runValidators: true}
-        );
-        if(!resenaActualizada) {
-            return res.status(404).json({mensaje: "Reseña no encontrada"});
-        }
+    const resenaActualizada = await Resena.findByIdAndUpdate(
+      id,
+      {
+        producto,
+        cliente,
+        calificacion: Number(calificacion),
+        comentario,
+        etiquetas: Array.isArray(etiquetas) ? etiquetas : [],
+        detalles: {
+          pros: detalles?.pros || "",
+          contras: detalles?.contras || "",
+        },
+      },
+      { new: true, runValidators: true },
+    );
 
-        res.json({
-            mensaje: "Reseña actualizada correctamente",
-            documento: resenaActualizada,
-        });
-    } catch (error) {
-        console.error("Error al actualizar reseña:", error);
-        res.status(500).json({mensaje: "Error al actualizar la reseña"});
+    if (!resenaActualizada) {
+      return res.status(404).json({ mensaje: "Reseña no encontrada" });
     }
-}); 
+
+    res.json({
+      mensaje: "Reseña actualizada correctamente",
+      documento: resenaActualizada,
+    });
+  } catch (error) {
+    console.error("Error al actualizar reseña:", error);
+    res.status(500).json({ mensaje: "Error al actualizar la reseña" });
+  }
+});
 
 // 11. Eliminar una reseña por su _id (DELETE)
+app.delete("/resenas/:id", async (req, res) => {
+  try {
+    const id = req.params.id;
+    const resenaEliminada = await Resena.findByIdAndDelete(id);
 
-app.delete ("/resenas/:id", async (req, res) => {
-    try {
-        const id = req.params.id;
-        const resenaEliminada = await Resena.findByIdAndDelete(id);
-
-        if (!resenaEliminada) {
-            return res.status(404).json({mensaje: "Reseña no encontrada"});
-        }
-        res.json({mensaje: "Reseña eliminada correctamente"}); 
-    } catch (error) {
-        console.error("Error al eliminar reseña:", error); 
-        res.status(500).json({mensaje: "Error al eliminar la reseña"});
+    if (!resenaEliminada) {
+      return res.status(404).json({ mensaje: "Reseña no encontrada" });
     }
+
+    res.json({ mensaje: "Reseña eliminada correctamente" });
+  } catch (error) {
+    console.error("Error al eliminar reseña:", error);
+    res.status(500).json({ mensaje: "Error al eliminar la reseña" });
+  }
 });
 
-
-// Iniciar servidor después de verificar la columna
+// Iniciar servidor en el puerto 3000
 const PORT = process.env.PORT || 3000;
-
-async function iniciarServidor() {
-    try {
-        await verificarColumnaImagen();
-
-        app.listen(PORT, () => {
-            console.log(`Servidor ejecutándose en http://localhost:${PORT}`);
-        });
-
-    } catch (error) {
-        console.error("No se pudo iniciar el servidor:", error.message);
-    }
-}
-
-iniciarServidor();
+app.listen(PORT, () => {
+  console.log(`Servidor ejecutándose en http://localhost:${PORT}`);
+});

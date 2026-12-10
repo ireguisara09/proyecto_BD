@@ -135,7 +135,8 @@ label {
 }
 
 input,
-textarea {
+textarea,
+select {
     font-family: inherit;
     font-size: 0.95rem;
     padding: 10px 12px;
@@ -146,7 +147,8 @@ textarea {
 }
 
 input:focus,
-textarea:focus {
+textarea:focus,
+select:focus {
     border-color: #2563eb;
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
