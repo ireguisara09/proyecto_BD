@@ -12,12 +12,12 @@ app.use(cors()); // Permitir peticiones desde el frontend
 // Ampliamos el límite a 10MB para permitir el envío de imágenes en Base64 hacia Cloudinary
 app.use(express.json({ limit: "10mb" }));
 
-// Verificar al iniciar que la tabla 'productos' en MySQL tenga la columna 'imagen_url'
-conexion.query("SHOW COLUMNS FROM productos LIKE 'imagen_url'", (err, resultados) => {
+// Verificar al iniciar que la tabla 'producto' en MySQL tenga la columna 'imagen_url'
+conexion.query("SHOW COLUMNS FROM producto LIKE 'imagen_url'", (err, resultados) => {
   if (!err && Array.isArray(resultados) && resultados.length === 0) {
-    conexion.query("ALTER TABLE productos ADD COLUMN imagen_url VARCHAR(500) DEFAULT NULL", (errAlter) => {
+    conexion.query("ALTER TABLE producto ADD COLUMN imagen_url VARCHAR(500) DEFAULT NULL", (errAlter) => {
       if (!errAlter) {
-        console.log("Columna 'imagen_url' verificada/agregada en la tabla 'productos' (MySQL).");
+        console.log("Columna 'imagen_url' verificada/agregada en la tabla 'producto' (MySQL).");
       }
     });
   }
@@ -34,7 +34,7 @@ app.get("/", (req, res) => {
 
 // 1. Obtener todos los productos (READ)
 app.get("/productos", (req, res) => {
-  const sql = "SELECT * FROM productos";
+  const sql = "SELECT * FROM producto";
   conexion.query(sql, (error, resultados) => {
     if (error) {
       console.error("Error al consultar:", error);
@@ -55,7 +55,7 @@ app.post("/productos", async (req, res) => {
       urlImagenFinal = await subirImagenCloudinary(imagenBase64);
     }
 
-    const sql = "INSERT INTO productos (nombre, precio, stock, imagen_url) VALUES (?, ?, ?, ?)";
+    const sql = "INSERT INTO producto (nombre, precio, stock, imagen_url) VALUES (?, ?, ?, ?)";
     const valores = [nombre, precio, stock, urlImagenFinal];
 
     conexion.query(sql, valores, (error, resultado) => {
@@ -91,7 +91,7 @@ app.put("/productos/:id", async (req, res) => {
     }
 
     const sql =
-      "UPDATE productos SET nombre = ?, precio = ?, stock = ?, imagen_url = COALESCE(?, imagen_url) WHERE id = ?";
+      "UPDATE producto SET nombre = ?, precio = ?, stock = ?, imagen_url = COALESCE(?, imagen_url) WHERE id_producto = ?";
     const valores = [nombre, precio, stock, urlImagenFinal, id];
 
     conexion.query(sql, valores, (error, resultado) => {
@@ -115,7 +115,7 @@ app.put("/productos/:id", async (req, res) => {
 // 4. Eliminar un producto (DELETE)
 app.delete("/productos/:id", (req, res) => {
   const id = req.params.id;
-  const sql = "DELETE FROM productos WHERE id = ?";
+  const sql = "DELETE FROM producto WHERE id_producto = ?";
 
   conexion.query(sql, [id], (error, resultado) => {
     if (error) {
@@ -154,9 +154,34 @@ app.post("/contacto", (req, res) => {
   });
 });
 
+app.put("/contacto/:id", (req, res) => {
+  const { nombre, email, asunto, mensaje } = req.body;
+
+  if (!nombre || !email || !asunto || !mensaje) {
+    return res.status(400).json({ mensaje: "Todos los campos son obligatorios" });
+  }
+
+  const sql =
+    "UPDATE mensajes_contacto SET nombre = ?, email = ?, asunto = ?, mensaje = ? WHERE id_mensaje = ?";
+  const valores = [nombre, email, asunto, mensaje, req.params.id];
+
+  conexion.query(sql, valores, (error, resultado) => {
+    if (error) {
+      console.error("Error al actualizar mensaje de contacto:", error);
+      return res.status(500).json({ mensaje: "Error al actualizar el mensaje de contacto" });
+    }
+
+    if (resultado.affectedRows === 0) {
+      return res.status(404).json({ mensaje: "Mensaje de contacto no encontrado" });
+    }
+
+    res.json({ mensaje: "Mensaje de contacto actualizado correctamente" });
+  });
+});
+
 // 6. Consultar todos los mensajes de contacto (GET)
 app.get("/contacto", (req, res) => {
-  const sql = "SELECT * FROM mensajes_contacto ORDER BY fecha_registro DESC";
+  const sql = "SELECT * FROM mensajes_contacto ORDER BY fecha_envio DESC";
 
   conexion.query(sql, (error, resultados) => {
     if (error) {
@@ -170,7 +195,7 @@ app.get("/contacto", (req, res) => {
 // 7. Eliminar un mensaje de contacto (DELETE)
 app.delete("/contacto/:id", (req, res) => {
   const id = req.params.id;
-  const sql = "DELETE FROM mensajes_contacto WHERE id = ?";
+  const sql = "DELETE FROM mensajes_contacto WHERE id_mensaje = ?";
 
   conexion.query(sql, [id], (error, resultado) => {
     if (error) {

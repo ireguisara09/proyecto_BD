@@ -38,7 +38,7 @@ async function cargarDestacados() {
   const aviso = setTimeout(() => (estado.hidden = false), 3500);
 
   try {
-    const res = await fetch(`${API_URL}/producto`);
+    const res = await fetch(`${API_URL}/productos`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const productos = await res.json();
 

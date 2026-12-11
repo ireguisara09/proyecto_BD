@@ -83,7 +83,7 @@ async function cargarProductos() {
   if (!listaProductos) return;
 
   try {
-    const respuesta = await fetch(`${API_URL}/producto`);
+    const respuesta = await fetch(`${API_URL}/productos`);
 
     if (!respuesta.ok) {
       throw new Error(`Error HTTP: ${respuesta.status}`);
@@ -236,8 +236,8 @@ if (formulario) {
 
       const respuesta = await fetch(
         id
-          ? `${API_URL}/producto/${id}`
-          : `${API_URL}/producto`,
+          ? `${API_URL}/productos/${id}`
+          : `${API_URL}/productos`,
         {
           method: id ? "PUT" : "POST",
           headers: {
@@ -275,7 +275,7 @@ async function eliminarProducto(id) {
   if (!confirmar) return;
 
   try {
-    const respuesta = await fetch(`${API_URL}/producto/${id}`, {
+    const respuesta = await fetch(`${API_URL}/productos/${id}`, {
       method: "DELETE"
     });
 
